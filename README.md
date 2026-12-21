@@ -89,7 +89,7 @@ Optional tips, not extra dependencies:
 Compared with Meet-123:
 
 - New name and generic wording: it is not tied to Google Meet.
-- English interface, with a language selector (English / 中文). The first visit follows the browser language.
+- Interface in English, Português (Brasil), Español, Русский and 中文, with a language selector. The first visit follows the browser language; the helper's tips and tray menu follow the page and the system language.
 - **Exclude some apps** from the shared audio.
 - **Injected volume** control.
 - **Present layout** no longer depends on full screen, plus a separate **Full screen** button.
