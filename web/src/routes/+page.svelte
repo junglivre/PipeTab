@@ -603,6 +603,18 @@
 		display: none;
 	}
 
+	/* Pinned to the viewport, so the video is exactly the visible area and nothing
+	   (a scrollbar, a rounding gap) can push its bottom edge out of view. */
+	.shell.presenting .stage {
+		position: fixed;
+		inset: 0;
+		min-height: 0;
+	}
+
+	.shell.presenting video {
+		min-height: 0;
+	}
+
 	.stage {
 		position: relative;
 		background: var(--stage);
@@ -611,6 +623,9 @@
 	}
 
 	video {
+		/* Block, not the default inline: an inline video sits on a text line and gets a
+		   descender gap below it, which made the stage taller than the screen. */
+		display: block;
 		width: 100%;
 		height: 100%;
 		min-height: 100vh;
@@ -713,7 +728,9 @@
 		color: var(--muted);
 	}
 
-	section {
+	/* Only the panel's sections: the stage is a <section> too, and this margin pushed
+	   the video 17px down, cutting off its bottom in the present layout. */
+	.panel section {
 		margin-top: 1.15rem;
 	}
 
