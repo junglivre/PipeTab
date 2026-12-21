@@ -1,7 +1,8 @@
+use crate::wpstate::{self, StateKey};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
@@ -13,6 +14,8 @@ pub const SILENT_SINK: &str = "meet123_silent";
 pub const SILENT_LABEL: &str = "Meet123Silent";
 pub const CAPTURE_SINK: &str = "meet123_capture";
 pub const CAPTURE_LABEL: &str = "Meet123Capture";
+/// Every sink the helper creates starts with this.
+pub const OUR_SINK_PREFIX: &str = "meet123_";
 
 const BROWSER_MARKERS: &[&str] = &[
     "chrome",
@@ -43,6 +46,9 @@ pub struct AudioApp {
     /// Created by a module (loopback, combine sink...), not by an application.
     #[serde(skip)]
     pub module_owned: bool,
+    /// What WirePlumber keys this stream's saved volume and target by.
+    #[serde(skip)]
+    pub state_key: Option<StateKey>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -56,8 +62,15 @@ pub struct Pulse {
     silent_module: Option<String>,
     capture_module: Option<String>,
     loopback_module: Option<String>,
-    moved: Vec<(u32, u32)>,
+    /// (sink-input, sink it came from, its WirePlumber key)
+    moved: Vec<(u32, u32, Option<StateKey>)>,
     snapshot: HashSet<u32>,
+    /// Saved WirePlumber target of every key we moved, as it was before we first touched it.
+    known_targets: HashMap<StateKey, Option<String>>,
+    /// Keys moved since their saved target was last put back.
+    touched: HashSet<StateKey>,
+    /// The relay's playback stream while it is parked on the silent sink.
+    relay_index: Option<u32>,
     follow_keys: Vec<(String, String)>,
     follow_exclude_browser: bool,
     /// "exclude" mode: apps (name, binary) that stay out of the capture.
@@ -83,6 +96,9 @@ impl Pulse {
             loopback_module: None,
             moved: Vec::new(),
             snapshot: HashSet::new(),
+            known_targets: HashMap::new(),
+            touched: HashSet::new(),
+            relay_index: None,
             follow_keys: Vec::new(),
             follow_exclude_browser: false,
             exclude_keys: Vec::new(),
@@ -176,6 +192,7 @@ impl Pulse {
                 let binary = prop_str(&props, "application.process.binary");
                 let browser = is_browser(&name, &binary);
                 let module_owned = json_u32(input.get("owner_module")).is_some();
+                let state_key = wpstate::key_of(&props);
                 out.push(AudioApp {
                     index,
                     name,
@@ -184,6 +201,7 @@ impl Pulse {
                     sink,
                     browser,
                     module_owned,
+                    state_key,
                 });
             }
         }
@@ -275,23 +293,31 @@ impl Pulse {
         }
 
         self.playback_isolated = false;
+        self.settle_targets();
         Ok(())
     }
 
     pub async fn engage(&mut self) -> Result<EngageResult> {
-        if self.routing_mode == "exclude" {
-            return self.engage_exclude().await;
-        }
-        let mut isolated = self.routing_mode != "monitor";
-        if self.routing_mode == "monitor" {
-            isolated = self.isolate_relay_stream().await?;
-            if !isolated {
-                return Ok(EngageResult {
-                    ok: true,
-                    isolated: false,
-                    routing_mode: self.routing_mode.clone(),
-                });
-            }
+        let result = if self.routing_mode == "exclude" {
+            self.engage_exclude().await
+        } else {
+            self.engage_other().await
+        };
+        self.settle_targets();
+        result
+    }
+
+    async fn engage_other(&mut self) -> Result<EngageResult> {
+        // The relay plays what we capture. In "monitor" mode it has to leave the monitored
+        // output or it feeds itself. In the capture-sink modes it is not captured anyway,
+        // but parking it still keeps you from hearing everything twice.
+        let parked = self.isolate_relay_stream().await?;
+        if self.routing_mode == "monitor" && !parked {
+            return Ok(EngageResult {
+                ok: true,
+                isolated: false,
+                routing_mode: self.routing_mode.clone(),
+            });
         }
 
         let capture_name = self
@@ -300,10 +326,10 @@ impl Pulse {
             .context("audio prepare was not called")?;
         self.spawn_parec(&capture_name).await?;
         self.capture_source = Some(capture_name);
-        self.playback_isolated = isolated && self.routing_mode == "monitor";
+        self.playback_isolated = parked;
         Ok(EngageResult {
             ok: true,
-            isolated,
+            isolated: true,
             routing_mode: self.routing_mode.clone(),
         })
     }
@@ -312,15 +338,22 @@ impl Pulse {
         if !self.needs_follow() {
             return Ok(());
         }
-        if self.playback_isolated && self.routing_mode == "monitor" {
-            return self.follow_isolated();
+        let result = self.follow_streams();
+        self.settle_targets();
+        result
+    }
+
+    fn follow_streams(&mut self) -> Result<()> {
+        let apps = Self::list_apps()?;
+        self.follow_relay(&apps)?;
+        if self.routing_mode == "monitor" {
+            return Ok(());
         }
         if self.routing_mode == "exclude" {
-            return self.follow_exclude();
+            return self.follow_exclude(&apps);
         }
         let capture_idx = sink_index(CAPTURE_SINK)?.unwrap_or(u32::MAX);
-        let apps = Self::list_apps()?;
-        let already: HashSet<u32> = self.moved.iter().map(|(index, _)| *index).collect();
+        let already: HashSet<u32> = self.moved.iter().map(|(index, ..)| *index).collect();
         for app in apps {
             if skip_system_stream(&app) || already.contains(&app.index) || app.sink == capture_idx {
                 continue;
@@ -367,8 +400,12 @@ impl Pulse {
     }
 
     fn restore_routing(&mut self) -> Result<()> {
-        for (input, sink) in self.moved.drain(..) {
+        for (input, sink, key) in std::mem::take(&mut self.moved) {
             let _ = pactl_run(&["move-sink-input", &input.to_string(), &sink.to_string()]);
+            // Moving back saves the old sink as a fixed choice: put the saved value back.
+            if let Some(key) = key {
+                self.touched.insert(key);
+            }
         }
         if let Some(id) = self.loopback_module.take() {
             let _ = unload_module(&id);
@@ -382,7 +419,26 @@ impl Pulse {
         self.exclude_keys.clear();
         self.exclude_target = None;
         self.isolated_key = None;
+        self.relay_index = None;
+        self.settle_targets();
         Ok(())
+    }
+
+    /// Puts back WirePlumber's saved target for every key we moved, so the temporary
+    /// routing does not follow those apps into later streams or later sessions.
+    fn settle_targets(&mut self) {
+        if self.touched.is_empty() {
+            return;
+        }
+        let entries: Vec<(StateKey, Option<String>)> = self
+            .touched
+            .drain()
+            .map(|key| {
+                let target = self.known_targets.get(&key).cloned().flatten();
+                (key, target)
+            })
+            .collect();
+        wpstate::restore(&entries);
     }
 
     /// In "exclude" mode: streams that must never be moved into the capture sink.
@@ -394,14 +450,6 @@ impl Pulse {
                 .exclude_keys
                 .iter()
                 .any(|(name, binary)| &app.name == name && &app.binary == binary)
-    }
-
-    fn is_relay(&self, app: &AudioApp) -> bool {
-        self.isolated_key
-            .as_ref()
-            .is_some_and(|(name, media, binary)| {
-                &app.name == name && &app.media == media && &app.binary == binary
-            })
     }
 
     async fn engage_exclude(&mut self) -> Result<EngageResult> {
@@ -431,51 +479,86 @@ impl Pulse {
         })
     }
 
-    /// New streams on the captured output join the capture unless they are excluded;
-    /// a re-created relay stream goes back to the silent sink.
-    fn follow_exclude(&mut self) -> Result<()> {
+    /// New streams on the captured output join the capture unless they are excluded.
+    fn follow_exclude(&mut self, apps: &[AudioApp]) -> Result<()> {
         let Some(target) = self.exclude_target.clone() else {
             return Ok(());
         };
         let Some(target_idx) = sink_index(&target)? else {
             return Ok(());
         };
-        let already: HashSet<u32> = self.moved.iter().map(|(index, _)| *index).collect();
-        for app in Self::list_apps()? {
-            if app.sink != target_idx || already.contains(&app.index) {
+        let already: HashSet<u32> = self.moved.iter().map(|(index, ..)| *index).collect();
+        for app in apps {
+            if app.sink != target_idx || already.contains(&app.index) || self.stays_out(app) {
                 continue;
             }
-            if self.playback_isolated && self.is_relay(&app) {
-                self.move_app(&app, SILENT_SINK)?;
-                info!("re-isolated playback sink-input {}", app.index);
-            } else if !self.stays_out(&app) {
-                self.move_app(&app, CAPTURE_SINK)?;
-            }
+            self.move_app(app, CAPTURE_SINK)?;
         }
         Ok(())
     }
 
-    fn follow_isolated(&mut self) -> Result<()> {
-        let Some((name, media, binary)) = self.isolated_key.clone() else {
+    /// Re-parks the relay if Chrome re-created its stream. Browser streams all look alike
+    /// (same name, "Playback", same binary), so nothing happens while the parked stream is
+    /// still there: the Meet call or a video in the same browser is left alone. Once it is
+    /// gone, the newest look-alike that appeared after it takes its place.
+    fn follow_relay(&mut self, apps: &[AudioApp]) -> Result<()> {
+        if !self.playback_isolated {
+            return Ok(());
+        }
+        let (Some(relay), Some((name, media, binary))) =
+            (self.relay_index, self.isolated_key.clone())
+        else {
+            return Ok(());
+        };
+        if apps.iter().any(|app| app.index == relay) {
+            return Ok(());
+        }
+        let Some(app) = apps
+            .iter()
+            .filter(|app| {
+                app.index > relay
+                    && !skip_system_stream(app)
+                    && app.name == name
+                    && app.media == media
+                    && app.binary == binary
+            })
+            .max_by_key(|app| app.index)
+        else {
             return Ok(());
         };
         let silent_idx = sink_index(SILENT_SINK)?.unwrap_or(u32::MAX);
-        let apps = Self::list_apps()?;
-        for app in apps {
-            if app.sink == silent_idx || skip_system_stream(&app) {
-                continue;
+        if app.sink != silent_idx {
+            // If an earlier pass put it in the capture sink, send it home on restore.
+            let home = self
+                .moved
+                .iter()
+                .find(|(index, ..)| *index == app.index)
+                .map(|(_, sink, _)| *sink);
+            self.moved.retain(|(index, ..)| *index != app.index);
+            let mut app = app.clone();
+            if let Some(home) = home {
+                app.sink = home;
             }
-            if app.name == name && app.media == media && app.binary == binary {
-                self.move_app(&app, SILENT_SINK)?;
-                info!("re-isolated playback sink-input {}", app.index);
-            }
+            self.move_app(&app, SILENT_SINK)?;
         }
+        self.relay_index = Some(app.index);
+        info!("re-isolated playback sink-input {}", app.index);
         Ok(())
     }
 
     fn move_app(&mut self, app: &AudioApp, sink: &str) -> Result<()> {
+        if let Some(key) = &app.state_key {
+            // Read before moving: the move itself overwrites the saved value.
+            self.known_targets
+                .entry(key.clone())
+                .or_insert_with(|| wpstate::saved_target(key));
+        }
         pactl_run(&["move-sink-input", &app.index.to_string(), sink])?;
-        self.moved.push((app.index, app.sink));
+        if let Some(key) = &app.state_key {
+            self.touched.insert(key.clone());
+        }
+        self.moved
+            .push((app.index, app.sink, app.state_key.clone()));
         Ok(())
     }
 
@@ -489,9 +572,18 @@ impl Pulse {
                 );
                 self.isolated_key = Some((app.name.clone(), app.media.clone(), app.binary.clone()));
                 self.playback_isolated = true;
-                if !self.moved.iter().any(|(index, _)| *index == app.index) {
+                self.relay_index = Some(app.index);
+                if !self.moved.iter().any(|(index, ..)| *index == app.index) {
                     let default_idx = sink_index(&Self::default_sink()?)?.unwrap_or(app.sink);
-                    self.moved.push((app.index, default_idx));
+                    // It most likely landed here because of a saved target: clear that too.
+                    if let Some(key) = &app.state_key {
+                        self.known_targets
+                            .entry(key.clone())
+                            .or_insert_with(|| wpstate::saved_target(key));
+                        self.touched.insert(key.clone());
+                    }
+                    self.moved
+                        .push((app.index, default_idx, app.state_key.clone()));
                 }
                 return Ok(true);
             }
@@ -503,6 +595,7 @@ impl Pulse {
                 );
                 self.isolated_key = Some((app.name.clone(), app.media.clone(), app.binary.clone()));
                 self.playback_isolated = true;
+                self.relay_index = Some(app.index);
                 return Ok(true);
             }
             if Instant::now() >= deadline {
@@ -657,7 +750,7 @@ fn pactl_run(args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-fn pactl_json(args: &[&str]) -> Result<Value> {
+pub(crate) fn pactl_json(args: &[&str]) -> Result<Value> {
     let mut full = vec!["--format=json"];
     full.extend_from_slice(args);
     let text = pactl_run(&full)?;

@@ -4,6 +4,7 @@ mod lang;
 mod pulse;
 mod server;
 mod tray;
+mod wpstate;
 
 use anyhow::Result;
 use clap::Parser;
@@ -46,6 +47,18 @@ async fn main() -> Result<()> {
     browser::set_preferred(args.browser.clone());
     let web_root = server::find_web_root()?;
     info!("serving UI from {}", web_root.display());
+
+    // Older versions of the helper (or a crash) could leave apps pinned to our sinks in
+    // WirePlumber, which sends them to the silent sink whenever the helper runs.
+    let stale = wpstate::stale_keys();
+    if !stale.is_empty() {
+        info!(
+            "clearing {} saved stream target(s) that point at meet123 sinks",
+            stale.len()
+        );
+        let entries: Vec<_> = stale.into_iter().map(|key| (key, None)).collect();
+        wpstate::restore(&entries);
+    }
 
     let mut pulse = Pulse::new();
     if let Err(err) = pulse.ensure_silent_sink().await {
