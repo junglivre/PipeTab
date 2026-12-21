@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import {
 		engageAudio,
 		fetchApps,
@@ -17,8 +17,29 @@
 	const PLAYBACK_LABELS: Record<AudioPlayback['mode'], MessageKey> = {
 		isolated: 'audio.modeIsolated',
 		'exclude-browser': 'audio.modeExcludeBrowser',
-		apps: 'audio.modeApps'
+		apps: 'audio.modeApps',
+		'exclude-apps': 'audio.modeExcludeApps',
+		'exclude-apps-browser': 'audio.modeExcludeAppsBrowser'
 	};
+
+	type AppKey = { name: string; binary: string };
+	const EXCLUDED_STORAGE_KEY = 'meet123.excludedApps';
+
+	function sameApp(a: AppKey, b: AppKey) {
+		return a.name === b.name && a.binary === b.binary;
+	}
+
+	function loadExcluded(): AppKey[] {
+		try {
+			const saved = JSON.parse(localStorage.getItem(EXCLUDED_STORAGE_KEY) ?? '[]');
+			if (!Array.isArray(saved)) return [];
+			return saved
+				.filter((item) => typeof item?.name === 'string' && typeof item?.binary === 'string')
+				.map(({ name, binary }) => ({ name, binary }));
+		} catch {
+			return [];
+		}
+	}
 
 	let presenting = $state(false);
 	let helper = $state.raw<HelperStatus | null>(null);
@@ -27,6 +48,9 @@
 	let apps = $state.raw<AudioApp[]>([]);
 	let selectedSource = $state('');
 	let selectedApps = $state.raw<number[]>([]);
+	// Excluded apps are kept by name + binary: apps such as Discord re-create their
+	// streams, so a stream index would not last. Saved between visits.
+	let excludedApps = $state.raw<AppKey[]>([]);
 	let excludeBrowser = $state(false);
 
 	let presetId = $state('1440p60');
@@ -48,6 +72,21 @@
 	let surfaceHidden = $state(false);
 
 	const capturing = $derived(stream !== null);
+	// One entry per app, plus remembered exclusions that are not playing right now.
+	const excludeChoices = $derived.by(() => {
+		const out: (AppKey & { browser: boolean; playing: boolean })[] = [];
+		for (const app of apps) {
+			if (!app.name && !app.binary) continue;
+			if (out.some((item) => sameApp(item, app))) continue;
+			out.push({ name: app.name, binary: app.binary, browser: app.browser, playing: true });
+		}
+		for (const key of excludedApps) {
+			if (!out.some((item) => sameApp(item, key))) {
+				out.push({ ...key, browser: false, playing: false });
+			}
+		}
+		return out;
+	});
 	const keepAlive = $derived(capturing || audioActive || presenting);
 	const preset = $derived(PRESETS.find((item) => item.id === presetId) ?? PRESETS[3]);
 	const target = $derived({
@@ -133,6 +172,21 @@
 		presenting = false;
 	}
 
+	onMount(() => {
+		excludedApps = loadExcluded();
+	});
+
+	function toggleExcluded(key: AppKey) {
+		excludedApps = excludedApps.some((item) => sameApp(item, key))
+			? excludedApps.filter((item) => !sameApp(item, key))
+			: [...excludedApps, { name: key.name, binary: key.binary }];
+		try {
+			localStorage.setItem(EXCLUDED_STORAGE_KEY, JSON.stringify(excludedApps));
+		} catch {
+			// Storage disabled: the choice lasts for this visit only.
+		}
+	}
+
 	function toggleApp(index: number) {
 		if (selectedApps.includes(index)) {
 			selectedApps = selectedApps.filter((item) => item !== index);
@@ -148,10 +202,13 @@
 		try {
 			await refreshHelper();
 			const useApps = selectedApps.length > 0;
+			const useExclude = !useApps && excludedApps.length > 0;
+			const excludeList = useExclude ? excludedApps : undefined;
 			const source = useApps ? undefined : selectedSource || undefined;
 			await prepareAudio({
 				source,
 				app_indices: useApps ? selectedApps : undefined,
+				exclude_apps: excludeList,
 				exclude_browser: excludeBrowser || undefined,
 				loopback: true
 			});
@@ -167,6 +224,7 @@
 				excludeBrowser = true;
 				await prepareAudio({
 					source,
+					exclude_apps: excludeList,
 					exclude_browser: true,
 					loopback: true
 				});
@@ -179,9 +237,13 @@
 			session.fadeIn();
 			const mode = useApps
 				? 'apps'
-				: result.isolated && !excludeBrowser
-					? 'isolated'
-					: 'exclude-browser';
+				: useExclude
+					? excludeBrowser
+						? 'exclude-apps-browser'
+						: 'exclude-apps'
+					: result.isolated && !excludeBrowser
+						? 'isolated'
+						: 'exclude-browser';
 			playback = { mode };
 			audioActive = true;
 		} catch (error) {
@@ -381,6 +443,33 @@
 					{/if}
 				</div>
 			</details>
+			<details>
+				<summary>
+					{t('audio.excludeSummary')}{excludedApps.length ? ` (${excludedApps.length})` : ''}
+				</summary>
+				<p class="muted">{t('audio.excludeHint')}</p>
+				{#if selectedApps.length > 0 && excludedApps.length > 0}
+					<p class="warn">{t('audio.excludeIgnored')}</p>
+				{/if}
+				<div class="apps">
+					{#each excludeChoices as item (`${item.name}\u0000${item.binary}`)}
+						<label class="app">
+							<input
+								type="checkbox"
+								checked={excludedApps.some((key) => sameApp(key, item))}
+								onchange={() => toggleExcluded(item)}
+								disabled={audioActive}
+							/>
+							<span>{item.name || item.binary}</span>
+							{#if item.browser}<em>{t('audio.browserTag')}</em>{/if}
+							{#if !item.playing}<em>{t('audio.notPlaying')}</em>{/if}
+						</label>
+					{/each}
+					{#if excludeChoices.length === 0}
+						<p class="muted">{t('audio.noApps')}</p>
+					{/if}
+				</div>
+			</details>
 			<label class="app">
 				<input type="checkbox" bind:checked={excludeBrowser} disabled={audioActive} />
 				{t('audio.excludeBrowser')}
@@ -571,6 +660,11 @@
 
 	.error {
 		color: var(--danger);
+	}
+
+	.warn {
+		color: var(--warn);
+		font-size: 0.9rem;
 	}
 
 	ol,

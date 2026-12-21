@@ -31,6 +31,7 @@ export async function fetchApps(): Promise<AudioApp[]> {
 export async function prepareAudio(body: {
 	source?: string;
 	app_indices?: number[];
+	exclude_apps?: { name: string; binary: string }[];
 	exclude_browser?: boolean;
 	loopback?: boolean;
 }): Promise<void> {

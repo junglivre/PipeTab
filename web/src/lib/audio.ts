@@ -65,7 +65,7 @@ registerProcessor('pcm-player', PcmPlayerProcessor);
 `;
 
 export type AudioPlayback = {
-	mode: 'isolated' | 'exclude-browser' | 'apps';
+	mode: 'isolated' | 'exclude-browser' | 'apps' | 'exclude-apps' | 'exclude-apps-browser';
 };
 
 export async function startPcmPlayback(opts?: { onLevel?: (rms: number) => void }): Promise<{

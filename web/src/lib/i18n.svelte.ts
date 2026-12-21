@@ -43,6 +43,11 @@ const zh = {
 	'audio.appsHint': '勾选后只采集这些应用，并临时把它们改到中转用虚拟槽。',
 	'audio.browserTag': '浏览器',
 	'audio.noApps': '当前没有可列出的播放流。',
+	'audio.excludeSummary': '排除某些应用（可选）',
+	'audio.excludeHint':
+		'勾选的应用照常在本机播放，但不会进入共享；同一应用之后新开的音频流也会被排除。其余声音照常共享。选择会被记住。',
+	'audio.excludeIgnored': '“只共享某些应用”里有勾选时，这里的排除不生效。',
+	'audio.notPlaying': '未在播放',
 	'audio.excludeBrowser': '排除浏览器自身（隔离失败时的回授兜底）',
 	'audio.start': '开始注入系统音频',
 	'audio.stop': '停止音频',
@@ -52,6 +57,8 @@ const zh = {
 	'audio.modeIsolated': '已隔离中转流（本机听感不变）',
 	'audio.modeExcludeBrowser': '排除浏览器（本机可能多一点延迟）',
 	'audio.modeApps': '指定应用',
+	'audio.modeExcludeApps': '排除指定应用（其余照常共享）',
+	'audio.modeExcludeAppsBrowser': '排除指定应用和浏览器',
 	'audio.errorIsolate': '无法隔离中转音频流',
 	'audio.errorSocket': '无法连接音频助手 WebSocket',
 
@@ -108,6 +115,11 @@ const en: Record<MessageKey, string> = {
 		'When ticked, only these apps are captured, and they are moved to the relay’s virtual sink while audio runs.',
 	'audio.browserTag': 'browser',
 	'audio.noApps': 'No playback streams to list right now.',
+	'audio.excludeSummary': 'Exclude some apps (optional)',
+	'audio.excludeHint':
+		'Ticked apps keep playing for you but stay out of the share, including audio streams they open later. Everything else is shared. Your choice is remembered.',
+	'audio.excludeIgnored': 'Ignored while apps are ticked under “Share only some apps”.',
+	'audio.notPlaying': 'not playing',
 	'audio.excludeBrowser': 'Exclude the browser itself (feedback fallback if isolation fails)',
 	'audio.start': 'Start injecting system audio',
 	'audio.stop': 'Stop audio',
@@ -117,6 +129,8 @@ const en: Record<MessageKey, string> = {
 	'audio.modeIsolated': 'Relay stream isolated (local audio unchanged)',
 	'audio.modeExcludeBrowser': 'Browser excluded (local audio may lag a little)',
 	'audio.modeApps': 'Selected apps',
+	'audio.modeExcludeApps': 'Ticked apps excluded (everything else is shared)',
+	'audio.modeExcludeAppsBrowser': 'Ticked apps and the browser excluded',
 	'audio.errorIsolate': 'Could not isolate the relay audio stream',
 	'audio.errorSocket': 'Could not connect to the audio helper WebSocket',
 

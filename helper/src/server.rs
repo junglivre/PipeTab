@@ -52,10 +52,20 @@ struct StatusBody {
     listen: String,
 }
 
+#[derive(Deserialize)]
+struct AppKey {
+    name: String,
+    #[serde(default)]
+    binary: String,
+}
+
 #[derive(Deserialize, Default)]
 struct StartBody {
     source: Option<String>,
     app_indices: Option<Vec<u32>>,
+    /// Apps kept out of the capture, matched by name and binary so that streams the
+    /// app re-creates later are left out too.
+    exclude_apps: Option<Vec<AppKey>>,
     exclude_browser: Option<bool>,
     loopback: Option<bool>,
 }
@@ -144,6 +154,11 @@ async fn audio_prepare(
         .prepare(
             body.source,
             body.app_indices.unwrap_or_default(),
+            body.exclude_apps
+                .unwrap_or_default()
+                .into_iter()
+                .map(|app| (app.name, app.binary))
+                .collect(),
             body.exclude_browser.unwrap_or(false),
             body.loopback.unwrap_or(true),
         )

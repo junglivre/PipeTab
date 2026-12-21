@@ -40,6 +40,9 @@ pub struct AudioApp {
     pub binary: String,
     pub sink: u32,
     pub browser: bool,
+    /// Created by a module (loopback, combine sink...), not by an application.
+    #[serde(skip)]
+    pub module_owned: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -57,6 +60,10 @@ pub struct Pulse {
     snapshot: HashSet<u32>,
     follow_keys: Vec<(String, String)>,
     follow_exclude_browser: bool,
+    /// "exclude" mode: apps (name, binary) that stay out of the capture.
+    exclude_keys: Vec<(String, String)>,
+    /// "exclude" mode: the output whose streams are captured.
+    exclude_target: Option<String>,
     isolated_key: Option<(String, String, String)>,
     pending_capture: Option<String>,
     child: Option<Child>,
@@ -78,6 +85,8 @@ impl Pulse {
             snapshot: HashSet::new(),
             follow_keys: Vec::new(),
             follow_exclude_browser: false,
+            exclude_keys: Vec::new(),
+            exclude_target: None,
             isolated_key: None,
             pending_capture: None,
             child: None,
@@ -97,7 +106,8 @@ impl Pulse {
         self.capture_source.is_some()
             && (self.follow_exclude_browser
                 || !self.follow_keys.is_empty()
-                || self.playback_isolated)
+                || self.playback_isolated
+                || self.routing_mode == "exclude")
     }
 
     pub async fn ensure_silent_sink(&mut self) -> Result<()> {
@@ -165,6 +175,7 @@ impl Pulse {
                 let media = prop_str(&props, "media.name");
                 let binary = prop_str(&props, "application.process.binary");
                 let browser = is_browser(&name, &binary);
+                let module_owned = json_u32(input.get("owner_module")).is_some();
                 out.push(AudioApp {
                     index,
                     name,
@@ -172,6 +183,7 @@ impl Pulse {
                     binary,
                     sink,
                     browser,
+                    module_owned,
                 });
             }
         }
@@ -182,6 +194,7 @@ impl Pulse {
         &mut self,
         source: Option<String>,
         app_indices: Vec<u32>,
+        exclude_apps: Vec<(String, String)>,
         exclude_browser: bool,
         loopback: bool,
     ) -> Result<()> {
@@ -195,7 +208,34 @@ impl Pulse {
         let default_sink = Self::default_sink()?;
         let default_monitor = format!("{default_sink}.monitor");
 
-        if !app_indices.is_empty() || exclude_browser {
+        if app_indices.is_empty() && !exclude_apps.is_empty() {
+            // Everything playing on the chosen output, minus the excluded apps.
+            self.ensure_capture_sink()?;
+            let target = source
+                .filter(|s| !s.is_empty())
+                .and_then(|s| s.strip_suffix(".monitor").map(str::to_string))
+                .unwrap_or(default_sink);
+            let target_idx =
+                sink_index(&target)?.with_context(|| format!("output {target} not found"))?;
+            self.exclude_keys = exclude_apps;
+            self.follow_keys.clear();
+            self.follow_exclude_browser = exclude_browser;
+            let selected: Vec<AudioApp> = apps
+                .iter()
+                .filter(|app| app.sink == target_idx && !self.stays_out(app))
+                .cloned()
+                .collect();
+            for app in &selected {
+                self.move_app(app, CAPTURE_SINK)?;
+            }
+            if loopback {
+                let id = load_loopback(&format!("{CAPTURE_SINK}.monitor"), &target)?;
+                self.loopback_module = Some(id);
+            }
+            self.exclude_target = Some(target);
+            self.routing_mode = "exclude".into();
+            self.pending_capture = Some(format!("{CAPTURE_SINK}.monitor"));
+        } else if !app_indices.is_empty() || exclude_browser {
             self.ensure_capture_sink()?;
             let selected: Vec<AudioApp> = if !app_indices.is_empty() {
                 apps.iter()
@@ -239,6 +279,9 @@ impl Pulse {
     }
 
     pub async fn engage(&mut self) -> Result<EngageResult> {
+        if self.routing_mode == "exclude" {
+            return self.engage_exclude().await;
+        }
         let mut isolated = self.routing_mode != "monitor";
         if self.routing_mode == "monitor" {
             isolated = self.isolate_relay_stream().await?;
@@ -271,6 +314,9 @@ impl Pulse {
         }
         if self.playback_isolated && self.routing_mode == "monitor" {
             return self.follow_isolated();
+        }
+        if self.routing_mode == "exclude" {
+            return self.follow_exclude();
         }
         let capture_idx = sink_index(CAPTURE_SINK)?.unwrap_or(u32::MAX);
         let apps = Self::list_apps()?;
@@ -333,7 +379,79 @@ impl Pulse {
         self.snapshot.clear();
         self.follow_keys.clear();
         self.follow_exclude_browser = false;
+        self.exclude_keys.clear();
+        self.exclude_target = None;
         self.isolated_key = None;
+        Ok(())
+    }
+
+    /// In "exclude" mode: streams that must never be moved into the capture sink.
+    fn stays_out(&self, app: &AudioApp) -> bool {
+        app.module_owned
+            || skip_system_stream(app)
+            || (self.follow_exclude_browser && app.browser)
+            || self
+                .exclude_keys
+                .iter()
+                .any(|(name, binary)| &app.name == name && &app.binary == binary)
+    }
+
+    fn is_relay(&self, app: &AudioApp) -> bool {
+        self.isolated_key
+            .as_ref()
+            .is_some_and(|(name, media, binary)| {
+                &app.name == name && &app.media == media && &app.binary == binary
+            })
+    }
+
+    async fn engage_exclude(&mut self) -> Result<EngageResult> {
+        // The relay tab plays to the same output we capture from. Park it on the silent
+        // sink so it is neither captured again nor heard twice locally. If it cannot be
+        // found, browser streams have to stay out of the capture, or the relay would
+        // feed itself: report that so the page can retry with the browser excluded.
+        let relay_isolated = self.isolate_relay_stream().await?;
+        if !relay_isolated && !self.follow_exclude_browser {
+            return Ok(EngageResult {
+                ok: true,
+                isolated: false,
+                routing_mode: self.routing_mode.clone(),
+            });
+        }
+        let capture_name = self
+            .pending_capture
+            .clone()
+            .context("audio prepare was not called")?;
+        self.spawn_parec(&capture_name).await?;
+        self.capture_source = Some(capture_name);
+        self.playback_isolated = relay_isolated;
+        Ok(EngageResult {
+            ok: true,
+            isolated: true,
+            routing_mode: self.routing_mode.clone(),
+        })
+    }
+
+    /// New streams on the captured output join the capture unless they are excluded;
+    /// a re-created relay stream goes back to the silent sink.
+    fn follow_exclude(&mut self) -> Result<()> {
+        let Some(target) = self.exclude_target.clone() else {
+            return Ok(());
+        };
+        let Some(target_idx) = sink_index(&target)? else {
+            return Ok(());
+        };
+        let already: HashSet<u32> = self.moved.iter().map(|(index, _)| *index).collect();
+        for app in Self::list_apps()? {
+            if app.sink != target_idx || already.contains(&app.index) {
+                continue;
+            }
+            if self.playback_isolated && self.is_relay(&app) {
+                self.move_app(&app, SILENT_SINK)?;
+                info!("re-isolated playback sink-input {}", app.index);
+            } else if !self.stays_out(&app) {
+                self.move_app(&app, CAPTURE_SINK)?;
+            }
+        }
         Ok(())
     }
 
