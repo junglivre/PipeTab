@@ -10,8 +10,8 @@ async function readError(res: Response): Promise<string> {
 	return `${res.status} ${res.statusText}`;
 }
 
-export async function fetchStatus(): Promise<HelperStatus> {
-	const res = await fetch('/api/status');
+export async function fetchStatus(lang: string): Promise<HelperStatus> {
+	const res = await fetch(`/api/status?lang=${encodeURIComponent(lang)}`);
 	if (!res.ok) throw new Error(await readError(res));
 	return res.json();
 }

@@ -6,7 +6,7 @@ export const PRESETS: QualityPreset[] = [
 	{ id: '1440p30', label: '1440p · 30fps', width: 2560, height: 1440, frameRate: 30 },
 	{ id: '1440p60', label: '1440p · 60fps', width: 2560, height: 1440, frameRate: 60 },
 	{ id: '1440p120', label: '1440p · 120fps', width: 2560, height: 1440, frameRate: 120 },
-	{ id: 'custom', label: '自定义', width: 0, height: 0, frameRate: 0 }
+	{ id: 'custom', label: 'Custom', width: 0, height: 0, frameRate: 0 }
 ];
 
 type DisplayMediaExtra = DisplayMediaStreamOptions & {

@@ -1,9 +1,24 @@
 <script lang="ts">
-	import { engageAudio, fetchApps, fetchSources, fetchStatus, prepareAudio, stopAudio } from '$lib/api';
+	import { untrack } from 'svelte';
+	import {
+		engageAudio,
+		fetchApps,
+		fetchSources,
+		fetchStatus,
+		prepareAudio,
+		stopAudio
+	} from '$lib/api';
 	import { startPcmPlayback, type AudioPlayback } from '$lib/audio';
 	import { captureDisplay, PRESETS, readCaptureStats, stopStream } from '$lib/capture';
 	import { onPageVisible, pageIsHidden, setWakeLock } from '$lib/keepalive';
+	import { i18n, LOCALES, t, type MessageKey } from '$lib/i18n.svelte';
 	import type { AudioApp, AudioSource, CaptureStats, HelperStatus } from '$lib/types';
+
+	const PLAYBACK_LABELS: Record<AudioPlayback['mode'], MessageKey> = {
+		isolated: 'audio.modeIsolated',
+		'exclude-browser': 'audio.modeExcludeBrowser',
+		apps: 'audio.modeApps'
+	};
 
 	let presenting = $state(false);
 	let helper = $state.raw<HelperStatus | null>(null);
@@ -41,8 +56,13 @@
 		frameRate: preset.frameRate || customFps
 	});
 
-	void refreshHelper();
 	surfaceHidden = pageIsHidden();
+
+	// Runs once on load and again whenever the language changes, so the helper's tips follow it.
+	$effect(() => {
+		void i18n.locale;
+		untrack(() => void refreshHelper());
+	});
 
 	$effect(() => {
 		void setWakeLock(keepAlive);
@@ -70,10 +90,13 @@
 	}
 
 	async function refreshHelper() {
+		const lang = i18n.locale;
 		try {
-			helper = await fetchStatus();
+			const status = await fetchStatus(lang);
 			sources = await fetchSources();
 			apps = await fetchApps();
+			// If the language changed mid-request, the newer request will fill in the status.
+			if (lang === i18n.locale) helper = status;
 			helperError = '';
 			if (!selectedSource) {
 				const fallback = sources.find((item) => item.is_default) ?? sources[0];
@@ -150,20 +173,16 @@
 				result = await engageAudio();
 			}
 			if (!result.isolated) {
-				throw new Error('无法隔离中转音频流');
+				throw new Error(t('audio.errorIsolate'));
 			}
 			await session.connectSocket();
 			session.fadeIn();
-			const mode = useApps ? 'apps' : result.isolated && !excludeBrowser ? 'isolated' : 'exclude-browser';
-			playback = {
-				mode,
-				sinkLabel:
-					mode === 'isolated'
-						? '已隔离中转流（本机听感不变）'
-						: mode === 'exclude-browser'
-							? '排除浏览器（本机可能多一点延迟）'
-							: '指定应用'
-			};
+			const mode = useApps
+				? 'apps'
+				: result.isolated && !excludeBrowser
+					? 'isolated'
+					: 'exclude-browser';
+			playback = { mode };
 			audioActive = true;
 		} catch (error) {
 			audioError = error instanceof Error ? error.message : String(error);
@@ -240,58 +259,72 @@
 		{/key}
 		{#if !capturing}
 			<div class="placeholder">
-				<p>先捕获一块<strong>不会放这个标签页</strong>的屏幕或窗口。</p>
-				<p class="muted">Google Meet 里再共享本标签页，并勾选标签页音频。</p>
+				<p>{@html t('stage.empty')}</p>
+				<p class="muted">{t('stage.emptyHint')}</p>
 			</div>
 		{/if}
 		{#if presenting}
-			<div class="present-hint">按 Esc 或 F 退出演示布局</div>
+			<div class="present-hint">{t('stage.presentHint')}</div>
 		{/if}
 		{#if surfaceHidden && capturing}
-			<div class="hidden-warn">
-				窗口当前不可见。niri 对看不见的窗口大约 1fps；请放到另一块仍在显示的屏幕上，不要藏进后台
-				workspace。
-			</div>
+			<div class="hidden-warn">{t('stage.hiddenWarn')}</div>
 		{/if}
 	</section>
 
 	<aside class="panel">
 		<header>
-			<h1>Meet-123</h1>
-			<p>Linux 整屏中转 · 系统音频走标签页</p>
+			<div class="title-row">
+				<h1>Meet-123</h1>
+				<select class="lang" bind:value={i18n.locale} aria-label={t('app.language')}>
+					{#each LOCALES as item (item.id)}
+						<option value={item.id}>{item.label}</option>
+					{/each}
+				</select>
+			</div>
+			<p>{t('app.tagline')}</p>
 		</header>
 
 		<section>
-			<h2>1. 画面</h2>
+			<h2>{t('video.title')}</h2>
 			<label>
-				质量预设
+				{t('video.preset')}
 				<select bind:value={presetId}>
 					{#each PRESETS as item (item.id)}
-						<option value={item.id}>{item.label}</option>
+						<option value={item.id}>{item.id === 'custom' ? t('video.custom') : item.label}</option>
 					{/each}
 				</select>
 			</label>
 			{#if presetId === 'custom'}
 				<div class="row">
-					<label>宽 <input type="number" min="640" bind:value={customWidth} /></label>
-					<label>高 <input type="number" min="360" bind:value={customHeight} /></label>
+					<label
+						>{t('video.width')} <input type="number" min="640" bind:value={customWidth} /></label
+					>
+					<label
+						>{t('video.height')} <input type="number" min="360" bind:value={customHeight} /></label
+					>
 					<label>fps <input type="number" min="1" max="240" bind:value={customFps} /></label>
 				</div>
 			{/if}
 			<label>
-				画面适配
+				{t('video.fit')}
 				<select bind:value={objectFit}>
-					<option value="contain">完整显示</option>
-					<option value="cover">铺满裁切</option>
+					<option value="contain">{t('video.fitContain')}</option>
+					<option value="cover">{t('video.fitCover')}</option>
 				</select>
 			</label>
 			<div class="row">
-				<button class="primary" onclick={startCapture} disabled={capturing}>捕获屏幕 / 窗口</button>
-				<button onclick={endCapture} disabled={!capturing}>停止画面</button>
+				<button class="primary" onclick={startCapture} disabled={capturing}
+					>{t('video.capture')}</button
+				>
+				<button onclick={endCapture} disabled={!capturing}>{t('video.stop')}</button>
 			</div>
 			{#if stats}
 				<p class="stats">
-					实际 {stats.width}×{stats.height} @ {stats.frameRate.toFixed(1)}fps
+					{t('video.actual', {
+						width: stats.width,
+						height: stats.height,
+						fps: stats.frameRate.toFixed(1)
+					})}
 					{#if stats.label}<span class="muted"> · {stats.label}</span>{/if}
 				</p>
 			{/if}
@@ -301,28 +334,35 @@
 		</section>
 
 		<section>
-			<h2>2. 电脑音频</h2>
+			<h2>{t('audio.title')}</h2>
 			{#if helperError}
-				<p class="error">助手未连接：{helperError}。请先运行 <code>meet123</code>。</p>
+				<p class="error">
+					{t('audio.helperDown', { error: helperError })}<code>meet123</code>{t(
+						'audio.helperDownEnd'
+					)}
+				</p>
 			{:else if helper}
 				<p class="muted">
-					桌面 {helper.desktop || '未知'} · 会话 {helper.session || '?'} · 静音槽
-					{helper.silent_sink_ready ? '已就绪' : '未就绪'}
+					{t('audio.helperInfo', {
+						desktop: helper.desktop || t('audio.unknown'),
+						session: helper.session || '?',
+						sink: helper.silent_sink_ready ? t('audio.sinkReady') : t('audio.sinkNotReady')
+					})}
 				</p>
 			{/if}
 			<label>
-				监听源（默认＝你正在听的输出）
+				{t('audio.source')}
 				<select bind:value={selectedSource} disabled={audioActive}>
 					{#each sources as source (source.name)}
 						<option value={source.name}>
-							{source.description}{source.is_default ? '（默认）' : ''}
+							{source.description}{source.is_default ? t('audio.defaultSuffix') : ''}
 						</option>
 					{/each}
 				</select>
 			</label>
 			<details>
-				<summary>只共享某些应用（可选）</summary>
-				<p class="muted">勾选后只采集这些应用，并临时把它们改到中转用虚拟槽。</p>
+				<summary>{t('audio.appsSummary')}</summary>
+				<p class="muted">{t('audio.appsHint')}</p>
 				<div class="apps">
 					{#each apps as app (app.index)}
 						<label class="app">
@@ -333,29 +373,31 @@
 								disabled={audioActive}
 							/>
 							<span>{app.name}{app.media ? ` · ${app.media}` : ''}</span>
-							{#if app.browser}<em>浏览器</em>{/if}
+							{#if app.browser}<em>{t('audio.browserTag')}</em>{/if}
 						</label>
 					{/each}
 					{#if apps.length === 0}
-						<p class="muted">当前没有可列出的播放流。</p>
+						<p class="muted">{t('audio.noApps')}</p>
 					{/if}
 				</div>
 			</details>
 			<label class="app">
 				<input type="checkbox" bind:checked={excludeBrowser} disabled={audioActive} />
-				排除浏览器自身（隔离失败时的回授兜底）
+				{t('audio.excludeBrowser')}
 			</label>
 			<div class="row">
 				<button class="primary" onclick={startSystemAudio} disabled={audioBusy || audioActive}>
-					开始注入系统音频
+					{t('audio.start')}
 				</button>
-				<button onclick={endSystemAudio} disabled={audioBusy || !audioActive}>停止音频</button>
-				<button onclick={refreshHelper} disabled={audioBusy}>刷新设备</button>
+				<button onclick={endSystemAudio} disabled={audioBusy || !audioActive}
+					>{t('audio.stop')}</button
+				>
+				<button onclick={refreshHelper} disabled={audioBusy}>{t('audio.refresh')}</button>
 			</div>
 			{#if playback}
 				<p class="stats">
-					播放出口：{playback.sinkLabel}
-					<span class="muted"> · 电平 {(audioLevel * 100).toFixed(0)}%</span>
+					{t('audio.output', { label: t(PLAYBACK_LABELS[playback.mode]) })}
+					<span class="muted">{t('audio.level', { level: (audioLevel * 100).toFixed(0) })}</span>
 				</p>
 			{/if}
 			{#if audioError}
@@ -364,28 +406,30 @@
 		</section>
 
 		<section>
-			<h2>3. 交给 Meet</h2>
+			<h2>{t('meet.title')}</h2>
 			<ol>
-				<li>把本标签页放到<strong>另一块仍在显示的屏幕</strong>上全屏（不要放进 niri 看不见的 workspace）。</li>
-				<li>Meet → 立即展示 → <strong>一个标签页</strong> → 勾选共享标签页音频。</li>
-				<li>Meet 里打开「优化动态视频」，不要用优化文字。</li>
+				<li>{@html t('meet.step1')}</li>
+				<li>{@html t('meet.step2')}</li>
+				<li>{t('meet.step3')}</li>
 			</ol>
 			<div class="row">
-				<button class="primary" onclick={enterPresent} disabled={!capturing}>演示布局</button>
-				<button onclick={exitPresent} disabled={!presenting}>退出演示</button>
+				<button class="primary" onclick={enterPresent} disabled={!capturing}
+					>{t('meet.present')}</button
+				>
+				<button onclick={exitPresent} disabled={!presenting}>{t('meet.exitPresent')}</button>
 			</div>
 		</section>
 
 		<section>
-			<h2>提示</h2>
+			<h2>{t('tips.title')}</h2>
 			<ul>
 				{#if helper}
 					{#each helper.tips as tip (tip)}
 						<li>{tip}</li>
 					{/each}
 				{:else}
-					<li>双屏：中转页在 A 屏全屏，捕获 B 屏，避免把本页采进去。</li>
-					<li>Meet 会再编码，对端通常到不了你设的 120fps；源越清晰，下行越不容易糊。</li>
+					<li>{t('tips.dualScreen')}</li>
+					<li>{t('tips.reencode')}</li>
 				{/if}
 			</ul>
 		</section>
@@ -476,6 +520,18 @@
 	header h1 {
 		margin: 0;
 		font-size: 1.25rem;
+	}
+
+	.title-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+	}
+
+	.lang {
+		padding: 0.2rem 0.4rem;
+		font-size: 0.85rem;
 	}
 
 	header p,

@@ -1,5 +1,6 @@
 mod browser;
 mod desktop;
+mod lang;
 mod pulse;
 mod server;
 mod tray;

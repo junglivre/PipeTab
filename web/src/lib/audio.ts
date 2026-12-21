@@ -1,4 +1,5 @@
 import { audioSocketUrl } from './api';
+import { t as translate } from './i18n.svelte';
 
 const WORKLET = `
 class PcmPlayerProcessor extends AudioWorkletProcessor {
@@ -65,12 +66,9 @@ registerProcessor('pcm-player', PcmPlayerProcessor);
 
 export type AudioPlayback = {
 	mode: 'isolated' | 'exclude-browser' | 'apps';
-	sinkLabel: string;
 };
 
-export async function startPcmPlayback(opts?: {
-	onLevel?: (rms: number) => void;
-}): Promise<{
+export async function startPcmPlayback(opts?: { onLevel?: (rms: number) => void }): Promise<{
 	connectSocket: () => Promise<void>;
 	fadeIn: () => void;
 	stop: () => Promise<void>;
@@ -116,7 +114,7 @@ export async function startPcmPlayback(opts?: {
 			});
 			return new Promise<void>((resolve, reject) => {
 				socket?.addEventListener('open', () => resolve(), { once: true });
-				socket?.addEventListener('error', () => reject(new Error('无法连接音频助手 WebSocket')), {
+				socket?.addEventListener('error', () => reject(new Error(translate('audio.errorSocket'))), {
 					once: true
 				});
 			});

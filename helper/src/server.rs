@@ -1,9 +1,10 @@
 use crate::browser;
 use crate::desktop;
+use crate::lang::Lang;
 use crate::pulse::{Pulse, SILENT_LABEL, SILENT_SINK};
 use anyhow::Result;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
@@ -83,12 +84,25 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-async fn status(State(state): State<AppState>) -> impl IntoResponse {
+#[derive(Deserialize)]
+struct StatusQuery {
+    lang: Option<String>,
+}
+
+async fn status(
+    State(state): State<AppState>,
+    Query(query): Query<StatusQuery>,
+) -> impl IntoResponse {
+    let lang = query
+        .lang
+        .as_deref()
+        .and_then(Lang::parse)
+        .unwrap_or_else(Lang::from_env);
     let pulse = state.pulse.lock().await;
     let desktop = desktop::desktop_name();
     Json(StatusBody {
         ok: true,
-        tips: desktop::tips(&desktop),
+        tips: desktop::tips(&desktop, lang),
         session: desktop::session_type(),
         desktop,
         silent_sink: SILENT_SINK,

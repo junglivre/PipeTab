@@ -1,4 +1,5 @@
 use crate::browser;
+use crate::lang::Lang;
 use ksni::menu::StandardItem;
 use ksni::{MenuItem, Tray, TrayMethods};
 use std::sync::Arc;
@@ -30,9 +31,10 @@ impl Tray for MeetTray {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
+        let lang = Lang::from_env();
         vec![
             StandardItem {
-                label: "打开中转页".into(),
+                label: lang.pick("Open relay page", "打开中转页").into(),
                 activate: Box::new(|this: &mut Self| {
                     if let Err(err) = browser::open_in_chromium(&this.url) {
                         warn!("tray open failed: {err}");
@@ -43,7 +45,7 @@ impl Tray for MeetTray {
             .into(),
             MenuItem::Separator,
             StandardItem {
-                label: "退出".into(),
+                label: lang.pick("Quit", "退出").into(),
                 activate: Box::new(|this: &mut Self| this.shutdown.notify_waiters()),
                 ..Default::default()
             }
