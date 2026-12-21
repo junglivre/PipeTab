@@ -300,8 +300,12 @@
 		}
 	}
 
-	async function enterPresent() {
+	// The present layout only hides the panel so the video fills the tab. It is not tied
+	// to browser full screen: leaving full screen (a click on some desktops, Esc) keeps
+	// it, so you can switch tabs or move the window. Only F brings the settings back.
+	async function enterPresent(fullscreen: boolean) {
 		presenting = true;
+		if (!fullscreen) return;
 		try {
 			await document.documentElement.requestFullscreen();
 		} catch {
@@ -317,16 +321,12 @@
 	}
 
 	function onKeydown(event: KeyboardEvent) {
-		if (event.key === 'Escape' && presenting) {
-			event.preventDefault();
-			void exitPresent();
-		}
-		if (event.key === 'f' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+		if (event.key.toLowerCase() === 'f' && !event.ctrlKey && !event.metaKey && !event.altKey) {
 			const tag = (event.target as HTMLElement | null)?.tagName;
 			if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
 			event.preventDefault();
 			if (presenting) void exitPresent();
-			else void enterPresent();
+			else void enterPresent(false);
 		}
 	}
 
@@ -334,14 +334,10 @@
 		surfaceHidden = pageIsHidden();
 		if (!surfaceHidden) void onPageVisible();
 	}
-
-	function onFullscreenChange() {
-		if (!document.fullscreenElement) presenting = false;
-	}
 </script>
 
 <svelte:window onkeydown={onKeydown} />
-<svelte:document onfullscreenchange={onFullscreenChange} onvisibilitychange={onVisibilityChange} />
+<svelte:document onvisibilitychange={onVisibilityChange} />
 
 <div class={['shell', presenting && 'presenting']}>
 	<section class="stage">
@@ -559,11 +555,14 @@
 				<li>{t('meet.step3')}</li>
 			</ol>
 			<div class="row">
-				<button class="primary" onclick={enterPresent} disabled={!capturing}
+				<button class="primary" onclick={() => enterPresent(false)} disabled={!capturing}
 					>{t('meet.present')}</button
 				>
-				<button onclick={exitPresent} disabled={!presenting}>{t('meet.exitPresent')}</button>
+				<button onclick={() => enterPresent(true)} disabled={!capturing}
+					>{t('meet.fullscreen')}</button
+				>
 			</div>
+			<p class="muted hint">{t('meet.presentNote')}</p>
 		</section>
 
 		<section>
@@ -591,6 +590,8 @@
 
 	.shell.presenting {
 		grid-template-columns: 1fr;
+		height: 100vh;
+		overflow: hidden;
 	}
 
 	.shell.presenting .panel {

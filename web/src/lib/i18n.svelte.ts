@@ -14,7 +14,7 @@ const zh = {
 
 	'stage.empty': '先捕获一块<strong>不会放这个标签页</strong>的屏幕或窗口。',
 	'stage.emptyHint': 'Google Meet 里再共享本标签页，并勾选标签页音频。',
-	'stage.presentHint': '按 Esc 或 F 退出演示布局',
+	'stage.presentHint': '按 F 回到设置',
 	'stage.hiddenWarn':
 		'窗口当前不可见。niri 对看不见的窗口大约 1fps；请放到另一块仍在显示的屏幕上，不要藏进后台 workspace。',
 
@@ -72,7 +72,9 @@ const zh = {
 	'meet.step2': 'Meet → 立即展示 → <strong>一个标签页</strong> → 勾选共享标签页音频。',
 	'meet.step3': 'Meet 里打开「优化动态视频」，不要用优化文字。',
 	'meet.present': '演示布局',
-	'meet.exitPresent': '退出演示',
+	'meet.fullscreen': '全屏演示',
+	'meet.presentNote':
+		'两者都让画面铺满本标签页。按 F 回到这里；退出全屏不会退出演示布局，可以切换标签页。',
 
 	'tips.title': '提示',
 	'tips.dualScreen': '双屏：中转页在 A 屏全屏，捕获 B 屏，避免把本页采进去。',
@@ -89,7 +91,7 @@ const en: Record<MessageKey, string> = {
 	'stage.empty':
 		'Start by capturing a screen or window that <strong>is not showing this tab</strong>.',
 	'stage.emptyHint': 'Then share this tab in Google Meet with tab audio turned on.',
-	'stage.presentHint': 'Press Esc or F to leave the present layout',
+	'stage.presentHint': 'Press F to return to the settings',
 	'stage.hiddenWarn':
 		'This window is not visible right now. niri refreshes hidden windows at about 1 fps; move it to another screen that is still on, not to a background workspace.',
 
@@ -148,7 +150,9 @@ const en: Record<MessageKey, string> = {
 	'meet.step2': 'Meet → Present now → <strong>A tab</strong> → turn on “Also share tab audio”.',
 	'meet.step3': 'In Meet, turn on “Optimize for video and motion”, not text.',
 	'meet.present': 'Present layout',
-	'meet.exitPresent': 'Exit present',
+	'meet.fullscreen': 'Full screen',
+	'meet.presentNote':
+		'Both fill this tab with the video. Press F to come back here; leaving full screen keeps the layout, so you can switch tabs.',
 
 	'tips.title': 'Tips',
 	'tips.dualScreen':
