@@ -68,11 +68,18 @@ export type AudioPlayback = {
 	mode: 'isolated' | 'exclude-browser' | 'apps' | 'exclude-apps' | 'exclude-apps-browser';
 };
 
-export async function startPcmPlayback(opts?: { onLevel?: (rms: number) => void }): Promise<{
+export async function startPcmPlayback(opts?: {
+	onLevel?: (rms: number) => void;
+	/** Linear gain of what the tab plays, which is what Meet receives (1 = unchanged). */
+	volume?: number;
+}): Promise<{
 	connectSocket: () => Promise<void>;
 	fadeIn: () => void;
+	setVolume: (volume: number) => void;
 	stop: () => Promise<void>;
 }> {
+	let volume = opts?.volume ?? 1;
+	let fadedIn = false;
 	const ctx = new AudioContext({
 		sampleRate: 48000,
 		latencyHint: 'interactive'
@@ -120,12 +127,22 @@ export async function startPcmPlayback(opts?: { onLevel?: (rms: number) => void 
 			});
 		},
 		fadeIn: () => {
+			fadedIn = true;
 			const t = ctx.currentTime;
 			gain.gain.cancelScheduledValues(t);
 			gain.gain.setValueAtTime(gain.gain.value, t);
-			gain.gain.linearRampToValueAtTime(1, t + 0.05);
+			gain.gain.linearRampToValueAtTime(volume, t + 0.05);
+		},
+		setVolume: (next: number) => {
+			volume = next;
+			if (!fadedIn) return;
+			// Short glide so dragging the slider does not click.
+			const t = ctx.currentTime;
+			gain.gain.cancelScheduledValues(t);
+			gain.gain.setTargetAtTime(volume, t, 0.015);
 		},
 		stop: async () => {
+			fadedIn = false;
 			if (socket) socket.close();
 			const t = ctx.currentTime;
 			gain.gain.cancelScheduledValues(t);

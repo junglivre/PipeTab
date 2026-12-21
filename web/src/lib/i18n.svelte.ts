@@ -52,6 +52,10 @@ const zh = {
 	'audio.start': '开始注入系统音频',
 	'audio.stop': '停止音频',
 	'audio.refresh': '刷新设备',
+	'audio.volume': '注入音量',
+	'audio.volumeReset': '恢复 100%',
+	'audio.volumeHint':
+		'只改变送进 Meet 的音量，你本机听到的不变。超过 100% 时，大声的部分可能失真。',
 	'audio.output': '播放出口：{label}',
 	'audio.level': ' · 电平 {level}%',
 	'audio.modeIsolated': '已隔离中转流（本机听感不变）',
@@ -124,6 +128,10 @@ const en: Record<MessageKey, string> = {
 	'audio.start': 'Start injecting system audio',
 	'audio.stop': 'Stop audio',
 	'audio.refresh': 'Refresh devices',
+	'audio.volume': 'Injected volume',
+	'audio.volumeReset': 'Reset to 100%',
+	'audio.volumeHint':
+		'Only changes the level Meet receives; what you hear stays the same. Above 100%, loud parts may distort.',
 	'audio.output': 'Playback output: {label}',
 	'audio.level': ' · level {level}%',
 	'audio.modeIsolated': 'Relay stream isolated (local audio unchanged)',

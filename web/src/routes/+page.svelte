@@ -24,6 +24,12 @@
 
 	type AppKey = { name: string; binary: string };
 	const EXCLUDED_STORAGE_KEY = 'meet123.excludedApps';
+	const VOLUME_STORAGE_KEY = 'meet123.volume';
+	const MAX_VOLUME = 200;
+
+	function clampVolume(value: number) {
+		return Number.isFinite(value) ? Math.min(MAX_VOLUME, Math.max(0, Math.round(value))) : 100;
+	}
 
 	function sameApp(a: AppKey, b: AppKey) {
 		return a.name === b.name && a.binary === b.binary;
@@ -69,6 +75,9 @@
 	let playback = $state.raw<AudioPlayback | null>(null);
 	let audioLevel = $state(0);
 	let stopPlayback: (() => Promise<void>) | null = null;
+	let playbackVolume: ((volume: number) => void) | null = null;
+	/** Percent of the captured level that goes to Meet. */
+	let injectVolume = $state(100);
 	let surfaceHidden = $state(false);
 
 	const capturing = $derived(stream !== null);
@@ -174,7 +183,23 @@
 
 	onMount(() => {
 		excludedApps = loadExcluded();
+		try {
+			const saved = localStorage.getItem(VOLUME_STORAGE_KEY);
+			if (saved !== null) injectVolume = clampVolume(Number(saved));
+		} catch {
+			// ignore
+		}
 	});
+
+	function setInjectVolume(value: number) {
+		injectVolume = clampVolume(value);
+		playbackVolume?.(injectVolume / 100);
+		try {
+			localStorage.setItem(VOLUME_STORAGE_KEY, String(injectVolume));
+		} catch {
+			// Storage disabled: the level lasts for this visit only.
+		}
+	}
 
 	function toggleExcluded(key: AppKey) {
 		excludedApps = excludedApps.some((item) => sameApp(item, key))
@@ -215,9 +240,11 @@
 			const session = await startPcmPlayback({
 				onLevel: (rms) => {
 					audioLevel = rms;
-				}
+				},
+				volume: injectVolume / 100
 			});
 			stopPlayback = session.stop;
+			playbackVolume = session.setVolume;
 			await new Promise((resolve) => window.setTimeout(resolve, 120));
 			let result = await engageAudio();
 			if (!result.isolated && !excludeBrowser && !useApps) {
@@ -250,6 +277,7 @@
 			audioError = error instanceof Error ? error.message : String(error);
 			if (stopPlayback) await stopPlayback().catch(() => {});
 			stopPlayback = null;
+			playbackVolume = null;
 			playback = null;
 			await stopAudio().catch(() => {});
 		} finally {
@@ -262,6 +290,7 @@
 		try {
 			if (stopPlayback) await stopPlayback();
 			stopPlayback = null;
+			playbackVolume = null;
 			playback = null;
 			audioLevel = 0;
 			audioActive = false;
@@ -483,10 +512,38 @@
 				>
 				<button onclick={refreshHelper} disabled={audioBusy}>{t('audio.refresh')}</button>
 			</div>
+			<div class="volume">
+				<label for="inject-volume">{t('audio.volume')}</label>
+				<div class="volume-row">
+					<input
+						id="inject-volume"
+						type="range"
+						min="0"
+						max={MAX_VOLUME}
+						step="5"
+						value={injectVolume}
+						oninput={(event) => setInjectVolume(Number(event.currentTarget.value))}
+					/>
+					<output for="inject-volume" class={[injectVolume > 100 && 'boost']}
+						>{injectVolume}%</output
+					>
+					<button
+						class="small"
+						onclick={() => setInjectVolume(100)}
+						disabled={injectVolume === 100}
+						title={t('audio.volumeReset')}
+						aria-label={t('audio.volumeReset')}>100%</button
+					>
+				</div>
+				<p class="muted hint">{t('audio.volumeHint')}</p>
+			</div>
 			{#if playback}
 				<p class="stats">
 					{t('audio.output', { label: t(PLAYBACK_LABELS[playback.mode]) })}
-					<span class="muted">{t('audio.level', { level: (audioLevel * 100).toFixed(0) })}</span>
+					<!-- Level after the volume, i.e. what Meet receives. -->
+					<span class="muted"
+						>{t('audio.level', { level: (audioLevel * injectVolume).toFixed(0) })}</span
+					>
 				</p>
 			{/if}
 			{#if audioError}
@@ -665,6 +722,46 @@
 	.warn {
 		color: var(--warn);
 		font-size: 0.9rem;
+	}
+
+	.volume {
+		margin: 0.2rem 0 0.7rem;
+	}
+
+	.volume label {
+		margin-bottom: 0.25rem;
+	}
+
+	.volume-row {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+	}
+
+	.volume-row input {
+		flex: 1;
+		min-width: 0;
+		accent-color: var(--accent);
+	}
+
+	.volume-row output {
+		min-width: 3.2rem;
+		text-align: right;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.volume-row output.boost {
+		color: var(--warn);
+	}
+
+	button.small {
+		padding: 0.2rem 0.5rem;
+		font-size: 0.8rem;
+	}
+
+	.hint {
+		margin: 0.3rem 0 0;
+		font-size: 0.8rem;
 	}
 
 	ol,
