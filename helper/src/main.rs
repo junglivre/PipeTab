@@ -16,15 +16,15 @@ use tracing::{info, warn};
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "meet123",
-    about = "Google Meet Linux tab relay with system audio"
+    name = "pipetab",
+    about = "Screen and system audio into a browser tab, for any web call app"
 )]
 struct Args {
     /// HTTP / WebSocket listen address
     #[arg(long, default_value = "127.0.0.1:17373")]
     listen: String,
-    /// Chromium-based browser to open (name or path). Also: MEET123_BROWSER
-    #[arg(long, env = "MEET123_BROWSER")]
+    /// Chromium-based browser to open (name or path). Also: PIPETAB_BROWSER
+    #[arg(long, env = "PIPETAB_BROWSER")]
     browser: Option<String>,
     /// Do not open a Chromium-based browser
     #[arg(long)]
@@ -39,12 +39,17 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "meet123=info,tower_http=info".into()),
+                .unwrap_or_else(|_| "pipetab=info,tower_http=info".into()),
         )
         .init();
 
     let args = Args::parse();
-    browser::set_preferred(args.browser.clone());
+    // MEET123_BROWSER is the variable from before the rename.
+    browser::set_preferred(
+        args.browser
+            .clone()
+            .or_else(|| std::env::var("MEET123_BROWSER").ok()),
+    );
     let web_root = server::find_web_root()?;
     info!("serving UI from {}", web_root.display());
 
@@ -53,7 +58,7 @@ async fn main() -> Result<()> {
     let stale = wpstate::stale_keys();
     if !stale.is_empty() {
         info!(
-            "clearing {} saved stream target(s) that point at meet123 sinks",
+            "clearing {} saved stream target(s) that point at pipetab sinks",
             stale.len()
         );
         let entries: Vec<_> = stale.into_iter().map(|key| (key, None)).collect();
@@ -98,8 +103,14 @@ async fn main() -> Result<()> {
     let server = axum::serve(listener, app).with_graceful_shutdown({
         let shutdown = shutdown.clone();
         async move {
+            // SIGTERM too (logout, `kill`, the `pipetab stop` wrapper), so a helper
+            // running in the background still removes its sinks and restores routing.
+            let mut sigterm =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                    .expect("install SIGTERM handler");
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => {}
+                _ = sigterm.recv() => {}
                 _ = shutdown.notified() => {}
             }
         }

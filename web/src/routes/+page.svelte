@@ -12,6 +12,7 @@
 	import { captureDisplay, PRESETS, readCaptureStats, stopStream } from '$lib/capture';
 	import { onPageVisible, pageIsHidden, setWakeLock } from '$lib/keepalive';
 	import { i18n, LOCALES, t, type MessageKey } from '$lib/i18n.svelte';
+	import { loadSetting, saveSetting } from '$lib/settings';
 	import type { AudioApp, AudioSource, CaptureStats, HelperStatus } from '$lib/types';
 
 	const PLAYBACK_LABELS: Record<AudioPlayback['mode'], MessageKey> = {
@@ -23,8 +24,6 @@
 	};
 
 	type AppKey = { name: string; binary: string };
-	const EXCLUDED_STORAGE_KEY = 'meet123.excludedApps';
-	const VOLUME_STORAGE_KEY = 'meet123.volume';
 	const MAX_VOLUME = 200;
 
 	function clampVolume(value: number) {
@@ -37,7 +36,7 @@
 
 	function loadExcluded(): AppKey[] {
 		try {
-			const saved = JSON.parse(localStorage.getItem(EXCLUDED_STORAGE_KEY) ?? '[]');
+			const saved = JSON.parse(loadSetting('excludedApps') ?? '[]');
 			if (!Array.isArray(saved)) return [];
 			return saved
 				.filter((item) => typeof item?.name === 'string' && typeof item?.binary === 'string')
@@ -48,6 +47,8 @@
 	}
 
 	let presenting = $state(false);
+	// Clean mode hides hints, tips and the sharing steps, leaving only the controls.
+	let clean = $state(false);
 	let helper = $state.raw<HelperStatus | null>(null);
 	let helperError = $state('');
 	let sources = $state.raw<AudioSource[]>([]);
@@ -183,33 +184,27 @@
 
 	onMount(() => {
 		excludedApps = loadExcluded();
-		try {
-			const saved = localStorage.getItem(VOLUME_STORAGE_KEY);
-			if (saved !== null) injectVolume = clampVolume(Number(saved));
-		} catch {
-			// ignore
-		}
+		const savedVolume = loadSetting('volume');
+		if (savedVolume !== null) injectVolume = clampVolume(Number(savedVolume));
+		clean = loadSetting('clean') === '1';
 	});
+
+	function toggleClean() {
+		clean = !clean;
+		saveSetting('clean', clean ? '1' : '0');
+	}
 
 	function setInjectVolume(value: number) {
 		injectVolume = clampVolume(value);
 		playbackVolume?.(injectVolume / 100);
-		try {
-			localStorage.setItem(VOLUME_STORAGE_KEY, String(injectVolume));
-		} catch {
-			// Storage disabled: the level lasts for this visit only.
-		}
+		saveSetting('volume', String(injectVolume));
 	}
 
 	function toggleExcluded(key: AppKey) {
 		excludedApps = excludedApps.some((item) => sameApp(item, key))
 			? excludedApps.filter((item) => !sameApp(item, key))
 			: [...excludedApps, { name: key.name, binary: key.binary }];
-		try {
-			localStorage.setItem(EXCLUDED_STORAGE_KEY, JSON.stringify(excludedApps));
-		} catch {
-			// Storage disabled: the choice lasts for this visit only.
-		}
+		saveSetting('excludedApps', JSON.stringify(excludedApps));
 	}
 
 	function toggleApp(index: number) {
@@ -347,10 +342,10 @@
 		{#if !capturing}
 			<div class="placeholder">
 				<p>{@html t('stage.empty')}</p>
-				<p class="muted">{t('stage.emptyHint')}</p>
+				{#if !clean}<p class="muted">{t('stage.emptyHint')}</p>{/if}
 			</div>
 		{/if}
-		{#if presenting}
+		{#if presenting && !clean}
 			<div class="present-hint">{t('stage.presentHint')}</div>
 		{/if}
 		{#if surfaceHidden && capturing}
@@ -358,17 +353,22 @@
 		{/if}
 	</section>
 
-	<aside class="panel">
+	<aside class={['panel', clean && 'clean']}>
 		<header>
 			<div class="title-row">
-				<h1>Meet-123</h1>
-				<select class="lang" bind:value={i18n.locale} aria-label={t('app.language')}>
-					{#each LOCALES as item (item.id)}
-						<option value={item.id}>{item.label}</option>
-					{/each}
-				</select>
+				<h1>PipeTab</h1>
+				<div class="header-controls">
+					<button class={['toggle', clean && 'on']} aria-pressed={clean} onclick={toggleClean}
+						>{t('app.clean')}</button
+					>
+					<select class="lang" bind:value={i18n.locale} aria-label={t('app.language')}>
+						{#each LOCALES as item (item.id)}
+							<option value={item.id}>{item.label}</option>
+						{/each}
+					</select>
+				</div>
 			</div>
-			<p>{t('app.tagline')}</p>
+			{#if !clean}<p>{t('app.tagline')}</p>{/if}
 		</header>
 
 		<section>
@@ -424,11 +424,11 @@
 			<h2>{t('audio.title')}</h2>
 			{#if helperError}
 				<p class="error">
-					{t('audio.helperDown', { error: helperError })}<code>meet123</code>{t(
+					{t('audio.helperDown', { error: helperError })}<code>pipetab</code>{t(
 						'audio.helperDownEnd'
 					)}
 				</p>
-			{:else if helper}
+			{:else if helper && !clean}
 				<p class="muted">
 					{t('audio.helperInfo', {
 						desktop: helper.desktop || t('audio.unknown'),
@@ -438,7 +438,7 @@
 				</p>
 			{/if}
 			<label>
-				{t('audio.source')}
+				{clean ? t('audio.sourceShort') : t('audio.source')}
 				<select bind:value={selectedSource} disabled={audioActive}>
 					{#each sources as source (source.name)}
 						<option value={source.name}>
@@ -449,7 +449,7 @@
 			</label>
 			<details>
 				<summary>{t('audio.appsSummary')}</summary>
-				<p class="muted">{t('audio.appsHint')}</p>
+				{#if !clean}<p class="muted">{t('audio.appsHint')}</p>{/if}
 				<div class="apps">
 					{#each apps as app (app.index)}
 						<label class="app">
@@ -472,7 +472,7 @@
 				<summary>
 					{t('audio.excludeSummary')}{excludedApps.length ? ` (${excludedApps.length})` : ''}
 				</summary>
-				<p class="muted">{t('audio.excludeHint')}</p>
+				{#if !clean}<p class="muted">{t('audio.excludeHint')}</p>{/if}
 				{#if selectedApps.length > 0 && excludedApps.length > 0}
 					<p class="warn">{t('audio.excludeIgnored')}</p>
 				{/if}
@@ -497,7 +497,7 @@
 			</details>
 			<label class="app">
 				<input type="checkbox" bind:checked={excludeBrowser} disabled={audioActive} />
-				{t('audio.excludeBrowser')}
+				{clean ? t('audio.excludeBrowserShort') : t('audio.excludeBrowser')}
 			</label>
 			<div class="row">
 				<button class="primary" onclick={startSystemAudio} disabled={audioBusy || audioActive}>
@@ -527,16 +527,16 @@
 						class="small"
 						onclick={() => setInjectVolume(100)}
 						disabled={injectVolume === 100}
-						title={t('audio.volumeReset')}
+						title={clean ? undefined : t('audio.volumeReset')}
 						aria-label={t('audio.volumeReset')}>100%</button
 					>
 				</div>
-				<p class="muted hint">{t('audio.volumeHint')}</p>
+				{#if !clean}<p class="muted hint">{t('audio.volumeHint')}</p>{/if}
 			</div>
 			{#if playback}
 				<p class="stats">
 					{t('audio.output', { label: t(PLAYBACK_LABELS[playback.mode]) })}
-					<!-- Level after the volume, i.e. what Meet receives. -->
+					<!-- Level after the volume, i.e. what the call receives. -->
 					<span class="muted"
 						>{t('audio.level', { level: (audioLevel * injectVolume).toFixed(0) })}</span
 					>
@@ -547,37 +547,42 @@
 			{/if}
 		</section>
 
+		<!-- In clean mode only the present buttons stay (F also works). -->
 		<section>
-			<h2>{t('meet.title')}</h2>
-			<ol>
-				<li>{@html t('meet.step1')}</li>
-				<li>{@html t('meet.step2')}</li>
-				<li>{t('meet.step3')}</li>
-			</ol>
+			{#if !clean}
+				<h2>{t('share.title')}</h2>
+				<ol>
+					<li>{@html t('share.step1')}</li>
+					<li>{@html t('share.step2')}</li>
+					<li>{t('share.step3')}</li>
+				</ol>
+			{/if}
 			<div class="row">
 				<button class="primary" onclick={() => enterPresent(false)} disabled={!capturing}
-					>{t('meet.present')}</button
+					>{t('share.present')}</button
 				>
 				<button onclick={() => enterPresent(true)} disabled={!capturing}
-					>{t('meet.fullscreen')}</button
+					>{t('share.fullscreen')}</button
 				>
 			</div>
-			<p class="muted hint">{t('meet.presentNote')}</p>
+			{#if !clean}<p class="muted hint">{t('share.presentNote')}</p>{/if}
 		</section>
 
-		<section>
-			<h2>{t('tips.title')}</h2>
-			<ul>
-				{#if helper}
-					{#each helper.tips as tip (tip)}
-						<li>{tip}</li>
-					{/each}
-				{:else}
-					<li>{t('tips.dualScreen')}</li>
-					<li>{t('tips.reencode')}</li>
-				{/if}
-			</ul>
-		</section>
+		{#if !clean}
+			<section>
+				<h2>{t('tips.title')}</h2>
+				<ul>
+					{#if helper}
+						{#each helper.tips as tip (tip)}
+							<li>{tip}</li>
+						{/each}
+					{:else}
+						<li>{t('tips.dualScreen')}</li>
+						<li>{t('tips.reencode')}</li>
+					{/if}
+				</ul>
+			</section>
+		{/if}
 	</aside>
 </div>
 
@@ -676,9 +681,31 @@
 		gap: 0.75rem;
 	}
 
+	.header-controls {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+	}
+
 	.lang {
 		padding: 0.2rem 0.4rem;
 		font-size: 0.85rem;
+	}
+
+	button.toggle {
+		padding: 0.2rem 0.55rem;
+		font-size: 0.85rem;
+		color: var(--muted);
+	}
+
+	button.toggle.on {
+		background: var(--accent-dim);
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	.panel.clean section {
+		margin-top: 0.85rem;
 	}
 
 	header p,

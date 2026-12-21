@@ -10,7 +10,7 @@
 //! moving streams we open a short silent "decoy" stream with that key and point its target
 //! back at whatever was saved before.
 
-use crate::pulse::{pactl_json, OUR_SINK_PREFIX};
+use crate::pulse::{is_our_sink, pactl_json};
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -52,7 +52,7 @@ pub fn saved_target(key: &StateKey) -> Option<String> {
         .into_iter()
         .find(|(k, _)| k == key)
         .map(|(_, target)| target)
-        .filter(|target| !target.starts_with(OUR_SINK_PREFIX))
+        .filter(|target| !is_our_sink(target))
 }
 
 /// Keys whose saved target points at one of our sinks: left over from an older version of
@@ -60,7 +60,7 @@ pub fn saved_target(key: &StateKey) -> Option<String> {
 pub fn stale_keys() -> Vec<StateKey> {
     saved_targets()
         .into_iter()
-        .filter(|(_, target)| target.starts_with(OUR_SINK_PREFIX))
+        .filter(|(_, target)| is_our_sink(target))
         .map(|(key, _)| key)
         .collect()
 }
@@ -90,9 +90,9 @@ fn restore_with_decoys(entries: &[(StateKey, Option<String>)]) -> Result<()> {
                 "--format=s16le",
                 "--rate=48000",
                 "--channels=2",
-                "--stream-name=meet123-decoy",
+                "--stream-name=pipetab-decoy",
                 &format!("--property={prop}={value}"),
-                &format!("--property=meet123.decoy={marker_base}.{i}"),
+                &format!("--property=pipetab.decoy={marker_base}.{i}"),
             ])
             .stdin(Stdio::from(File::open("/dev/zero")?))
             .stdout(Stdio::null())
@@ -132,7 +132,7 @@ fn point_decoys(
         let inputs = pactl_json(&["list", "sink-inputs"])?;
         for input in inputs.as_array().into_iter().flatten() {
             let props = input.get("properties").unwrap_or(&Value::Null);
-            let marker = props.get("meet123.decoy").and_then(Value::as_str);
+            let marker = props.get("pipetab.decoy").and_then(Value::as_str);
             let Some(i) = marker
                 .and_then(|m| m.strip_prefix(&format!("{marker_base}.")))
                 .and_then(|i| i.parse::<usize>().ok())

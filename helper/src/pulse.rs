@@ -10,12 +10,19 @@ use tokio::process::{Child, Command};
 use tokio::sync::broadcast;
 use tracing::{info, warn};
 
-pub const SILENT_SINK: &str = "meet123_silent";
-pub const SILENT_LABEL: &str = "Meet123Silent";
-pub const CAPTURE_SINK: &str = "meet123_capture";
-pub const CAPTURE_LABEL: &str = "Meet123Capture";
-/// Every sink the helper creates starts with this.
-pub const OUR_SINK_PREFIX: &str = "meet123_";
+pub const SILENT_SINK: &str = "pipetab_silent";
+pub const SILENT_LABEL: &str = "PipeTabSilent";
+pub const CAPTURE_SINK: &str = "pipetab_capture";
+pub const CAPTURE_LABEL: &str = "PipeTabCapture";
+/// Every sink the helper creates starts with one of these (the second is from before
+/// the rename, when the project was Meet-123).
+pub const OUR_SINK_PREFIXES: &[&str] = &["pipetab_", "meet123_"];
+
+pub fn is_our_sink(name: &str) -> bool {
+    OUR_SINK_PREFIXES
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
 
 const BROWSER_MARKERS: &[&str] = &[
     "chrome",
@@ -25,6 +32,7 @@ const BROWSER_MARKERS: &[&str] = &[
     "microsoft-edge",
     "vivaldi",
     "brave",
+    "pipetab",
     "meet123",
 ];
 
@@ -155,7 +163,7 @@ impl Pulse {
         if let Some(arr) = list.as_array() {
             for src in arr {
                 let name = src.get("name").and_then(Value::as_str).unwrap_or_default();
-                if !name.ends_with(".monitor") || name.starts_with("meet123_") {
+                if !name.ends_with(".monitor") || is_our_sink(name) {
                     continue;
                 }
                 out.push(AudioSource {
@@ -656,7 +664,7 @@ impl Pulse {
             "--channels=2",
             "--latency-msec=20",
             "--raw",
-            "--client-name=meet123",
+            "--client-name=pipetab",
             "--stream-name=system-audio",
         ])
         .stdout(Stdio::piped())
@@ -700,7 +708,7 @@ impl Pulse {
 
 fn media_relay_score(media: &str) -> u8 {
     let media = media.to_ascii_lowercase();
-    if media.contains("meet-123") || media.contains("meet123") {
+    if media.contains("pipetab") || media.contains("meet-123") || media.contains("meet123") {
         0
     } else if media.contains("audiocontext") || media.contains("web audio") {
         1
@@ -711,7 +719,7 @@ fn media_relay_score(media: &str) -> u8 {
 
 fn skip_system_stream(app: &AudioApp) -> bool {
     let blob = format!("{} {} {}", app.name, app.media, app.binary).to_ascii_lowercase();
-    blob.contains("loopback") || blob.contains("meet123")
+    blob.contains("loopback") || blob.contains("pipetab") || blob.contains("meet123")
 }
 
 fn is_browser(name: &str, binary: &str) -> bool {

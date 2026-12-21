@@ -70,7 +70,7 @@ export type AudioPlayback = {
 
 export async function startPcmPlayback(opts?: {
 	onLevel?: (rms: number) => void;
-	/** Linear gain of what the tab plays, which is what Meet receives (1 = unchanged). */
+	/** Linear gain of what the tab plays, which is what the call receives (1 = unchanged). */
 	volume?: number;
 }): Promise<{
 	connectSocket: () => Promise<void>;

@@ -16,13 +16,13 @@ pub fn tips(desktop: &str, lang: Lang) -> Vec<String> {
         )
         .into(),
         lang.pick(
-            "Meet → Present now → A tab → turn on “Also share tab audio”. Do not pick a whole screen or window to carry system audio.",
-            "Meet → 立即展示 → 一个标签页 → 勾选共享标签页音频。不要选整屏/窗口来带系统音频。",
+            "In your call app, share a tab, pick this one and turn on tab audio (Meet: Present now → A tab). Sharing a whole screen or window does not carry system audio.",
+            "在通话应用里共享标签页，选这个标签页并勾选标签页音频（Meet：立即展示 → 一个标签页）。共享整屏/窗口带不了系统音频。",
         )
         .into(),
         lang.pick(
-            "Turn on “Optimize for video and motion” in Meet. Meet re-encodes the stream, so viewers usually will not get the 120 fps you set.",
-            "Meet 里打开「优化动态视频」。对端会再编码，通常到不了你设的 120fps。",
+            "If the app has a motion or video option (Meet: “Optimize for video and motion”), turn it on. The app re-encodes the stream, so viewers usually will not get the 120 fps you set.",
+            "如果应用有动态/视频优化选项（Meet：「优化动态视频」），请打开。应用会再编码，对端通常到不了你设的 120fps。",
         )
         .into(),
         lang.pick(
@@ -35,8 +35,8 @@ pub fn tips(desktop: &str, lang: Lang) -> Vec<String> {
     if desktop.contains("niri") {
         tips.push(
             lang.pick(
-                "niri: the relay window must sit on an output that is being displayed. On a hidden workspace or outside the viewport, niri refreshes it at about 1 Hz and Meet gets very choppy. It can sit unfocused on another monitor, just do not hide it in the background.",
-                "niri：中转窗口必须落在一块「正在显示」的输出上。划到看不见的 workspace / 视口外时，niri 大约只给 1Hz 刷新，Meet 会非常卡。可以放在另一块显示器上不聚焦，但不要藏进后台。",
+                "niri: the relay window must sit on an output that is being displayed. On a hidden workspace or outside the viewport, niri refreshes it at about 1 Hz and the shared video gets very choppy. It can sit unfocused on another monitor, just do not hide it in the background.",
+                "niri：中转窗口必须落在一块「正在显示」的输出上。划到看不见的 workspace / 视口外时，niri 大约只给 1Hz 刷新，共享画面会非常卡。可以放在另一块显示器上不聚焦，但不要藏进后台。",
             )
             .into(),
         );
@@ -49,8 +49,8 @@ pub fn tips(desktop: &str, lang: Lang) -> Vec<String> {
         );
         tips.push(
             lang.pick(
-                "niri (optional): a window-rule with block-out-from \"screencast\" can hide Meet or password windows.",
-                "niri 可选：window-rule 使用 block-out-from \"screencast\" 可挡住 Meet/密码窗口。",
+                "niri (optional): a window-rule with block-out-from \"screencast\" can hide call or password windows.",
+                "niri 可选：window-rule 使用 block-out-from \"screencast\" 可挡住通话/密码窗口。",
             )
             .into(),
         );

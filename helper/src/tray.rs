@@ -13,11 +13,11 @@ pub struct MeetTray {
 
 impl Tray for MeetTray {
     fn id(&self) -> String {
-        "meet123".into()
+        "pipetab".into()
     }
 
     fn title(&self) -> String {
-        "Meet-123".into()
+        "PipeTab".into()
     }
 
     fn icon_name(&self) -> String {

@@ -1,9 +1,9 @@
 [package]
-name = "meet123"
+name = "pipetab"
 version = "0.1.0"
 edition = "2021"
-description = "Linux Google Meet tab relay: screen preview plus PipeWire system audio"
-license = "MIT"
+description = "Screen and system audio into a browser tab, for sharing in any web call app on Linux"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 anyhow = "1"
